@@ -20,9 +20,9 @@ case class Input(a: Int, b: Int) derives Codec, Schema
 
   val adderServerTool = adderTool.handle(logic)
 
-  val mcpServerEndpoint = mcpEndpoint(List(adderServerTool), List("mcp"))
+  val mcpServerEndpoints = mcpEndpoint(List(adderServerTool), List("mcp"))
 
   NettySyncServer()
     .port(8080)
-    .addEndpoint(mcpServerEndpoint)
+    .addEndpoints(mcpServerEndpoints)
     .startAndWait()

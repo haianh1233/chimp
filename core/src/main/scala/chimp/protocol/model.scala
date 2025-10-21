@@ -2,8 +2,11 @@
 // NOTE: RequestId and ProgressToken use newtype wrappers for spec accuracy and to avoid ambiguous implicits.
 package chimp.protocol
 
+import io.circe.Codec
+import io.circe.Decoder
+import io.circe.Encoder
+import io.circe.Json
 import io.circe.syntax.*
-import io.circe.{Codec, Decoder, Encoder, Json}
 
 // --- JSON-RPC base types ---
 // Use newtype wrappers for union types to avoid ambiguous implicits
@@ -190,7 +193,8 @@ final case class InitializeResult(
     protocolVersion: String,
     capabilities: ServerCapabilities,
     serverInfo: Implementation,
-    instructions: Option[String] = None
+    instructions: Option[String] = None,
+    sessionId: Option[String] = None
 ) derives Codec
 final case class InitializedNotification(method: String = "notifications/initialized") derives Codec
 

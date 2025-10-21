@@ -21,9 +21,9 @@ import sttp.tapir.server.netty.sync.NettySyncServer
 
   val adderServerTool = adderTool.handleWithHeaders(logic)
 
-  val mcpServerEndpoint = mcpEndpoint(List(adderServerTool), List("mcp"))
+  val mcpServerEndpoints = mcpEndpoint(List(adderServerTool), List("mcp"))
 
   NettySyncServer()
     .port(8080)
-    .addEndpoint(mcpServerEndpoint)
+    .addEndpoints(mcpServerEndpoints)
     .startAndWait()

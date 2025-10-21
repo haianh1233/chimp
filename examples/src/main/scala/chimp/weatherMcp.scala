@@ -35,8 +35,8 @@ case class OpenMeteoResponse(current_weather: OpenMeteoCurrentWeather) derives C
         val weatherResult = fetchWeather(geocodeResult.lat, geocodeResult.lon, sttpBackend).ok()
         weatherDescription(geocodeResult.display_name, weatherResult.temperature, weatherResult.weathercode)
 
-  val mcpServerEndpoint = mcpEndpoint(List(weatherTool), List("mcp"))
-  NettySyncServer().port(8080).addEndpoint(mcpServerEndpoint).startAndWait()
+  val mcpServerEndpoints = mcpEndpoint(List(weatherTool), List("mcp"))
+  NettySyncServer().port(8080).addEndpoints(mcpServerEndpoints).startAndWait()
 
 /** Maps Open-Meteo weather codes to human-readable descriptions. */
 private val weatherCodeDescriptions = Map(

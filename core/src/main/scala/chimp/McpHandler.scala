@@ -32,6 +32,7 @@ class McpHandler[F[_]](
   private val logger = LoggerFactory.getLogger(classOf[McpHandler[_]])
   private val ProtocolVersion = "2025-03-26"
   private val toolsByName = tools.map(t => t.name -> t).toMap
+  private val sessionManager = SessionManager()
 
   /** Converts a ServerTool to its protocol definition. */
   private def toolToDefinition(tool: ServerTool[?, F]): ToolDefinition =
@@ -55,11 +56,36 @@ class McpHandler[F[_]](
     logger.debug(s"Protocol error (id=$id, code=$code): $message")
     JSONRPCMessage.Error(id = id, error = JSONRPCErrorObject(code = code, message = message))
 
-  private def handleInitialize(id: RequestId): JSONRPCMessage.Response =
+  private def handleInitialize(id: RequestId): (JSONRPCMessage.Response, String) =
+    val sessionId = sessionManager.createSession()
     val capabilities = ServerCapabilities(tools = Some(ServerToolsCapability(listChanged = Some(false))))
     val result =
-      InitializeResult(protocolVersion = ProtocolVersion, capabilities = capabilities, serverInfo = Implementation(name, version))
-    JSONRPCMessage.Response(id = id, result = result.asJson)
+      InitializeResult(
+        protocolVersion = ProtocolVersion,
+        capabilities = capabilities,
+        serverInfo = Implementation(name, version),
+        instructions = None,
+        sessionId = Some(sessionId)
+      )
+    (JSONRPCMessage.Response(id = id, result = result.asJson), sessionId)
+
+  /** Handles the 'notifications/initialized' notification, validating the session ID from headers */
+  private def handleInitializedNotification(headers: Seq[Header]): (Boolean, Option[String]) =
+    headers.find(_.name.toLowerCase == "mcp-session-id") match
+      case Some(sessionHeader) =>
+        val sessionId = sessionHeader.value
+        val isValid = sessionManager.validateSession(sessionId)
+        (isValid, Some(sessionId))
+      case None => (false, None)
+
+  /** Terminates a session by removing it from the session manager */
+  def terminateSession(sessionId: String)(using MonadError[F]): F[Boolean] =
+    val success = sessionManager.removeSession(sessionId)
+    if success then
+      logger.debug(s"Session terminated: $sessionId")
+    else
+      logger.warn(s"Attempted to terminate non-existent session: $sessionId")
+    success.unit
 
   /** Handles the 'tools/list' JSON-RPC method, returning the list of available tools. */
   private def handleToolsList(id: RequestId): JSONRPCMessage.Response =
@@ -114,17 +140,20 @@ class McpHandler[F[_]](
           )
           JSONRPCMessage.Response(id = id, result = callResult.asJson)
 
-  /** Handles a JSON-RPC request, dispatching to the appropriate handler. Logs requests and responses. */
-  def handleJsonRpc(request: Json, headers: Seq[Header])(using MonadError[F]): F[Json] =
+  /** Handles a JSON-RPC request, dispatching to the appropriate handler. Logs requests and responses.
+    * Returns a tuple of (response JSON, optional session ID for headers) */
+  def handleJsonRpc(request: Json, headers: Seq[Header])(using MonadError[F]): F[(Json, Option[String])] =
     logger.debug(s"Request: $request")
-    val responseF: F[JSONRPCMessage] = request.as[JSONRPCMessage] match
-      case Left(err) => protocolError(RequestId("null"), JSONRPCErrorCodes.ParseError.code, s"Parse error: ${err.message}").unit
+    val responseF: F[(JSONRPCMessage, Option[String])] = request.as[JSONRPCMessage] match
+      case Left(err) => (protocolError(RequestId("null"), JSONRPCErrorCodes.ParseError.code, s"Parse error: ${err.message}"), None).unit
       case Right(JSONRPCMessage.Request(_, method, params: Option[io.circe.Json], id)) =>
         method match
-          case "tools/list" => handleToolsList(id).unit
-          case "tools/call" => handleToolsCall(params, id, headers)
-          case "initialize" => handleInitialize(id).unit
-          case other        => protocolError(id, JSONRPCErrorCodes.MethodNotFound.code, s"Unknown method: $other").unit
+          case "tools/list" => (handleToolsList(id), None).unit
+          case "tools/call" => handleToolsCall(params, id, headers).map(msg => (msg, None))
+          case "initialize" =>
+            val (response, sessionId) = handleInitialize(id)
+            (response, Some(sessionId)).unit
+          case other => (protocolError(id, JSONRPCErrorCodes.MethodNotFound.code, s"Unknown method: $other"), None).unit
       case Right(JSONRPCMessage.BatchRequest(requests)) =>
         // For each sub-request, process as a single request using flatMap/fold (no .sequence)
         def processBatch(reqs: List[JSONRPCMessage], acc: List[JSONRPCMessage]): F[List[JSONRPCMessage]] =
@@ -135,7 +164,7 @@ class McpHandler[F[_]](
                 case JSONRPCMessage.Notification(_, _, _) =>
                   processBatch(tail, acc) // skip notifications
                 case _ =>
-                  handleJsonRpc(head.asJson, headers).flatMap { respJson =>
+                  handleJsonRpc(head.asJson, headers).flatMap { (respJson, _) =>
                     val msg = respJson
                       .as[JSONRPCMessage]
                       .getOrElse(
@@ -149,11 +178,21 @@ class McpHandler[F[_]](
             case r @ JSONRPCMessage.Response(_, id, _) => r
             case e @ JSONRPCMessage.Error(_, id, _)    => e
           }
-          JSONRPCMessage.BatchResponse(filtered)
+          (JSONRPCMessage.BatchResponse(filtered), None)
         }
-      case Right(notification: JSONRPCMessage.Notification) => notification.unit
-      case Right(_) => protocolError(RequestId("null"), JSONRPCErrorCodes.InvalidRequest.code, "Invalid request type").unit
-    responseF.map: response =>
+      case Right(notification: JSONRPCMessage.Notification) =>
+        notification.method match
+          case "notifications/initialized" =>
+            val (isValid, sessionId) = handleInitializedNotification(headers)
+            if isValid then
+              logger.debug(s"Session validated: $sessionId")
+              (notification, sessionId).unit
+            else
+              logger.warn(s"Invalid session in initialized notification: $sessionId")
+              (notification, None).unit
+          case _ => (notification, None).unit
+      case Right(_) => (protocolError(RequestId("null"), JSONRPCErrorCodes.InvalidRequest.code, "Invalid request type"), None).unit
+    responseF.map: (response, sessionId) =>
       val responseJson = response.asJson
       logger.debug(s"Response: $responseJson")
-      responseJson
+      (responseJson, sessionId)

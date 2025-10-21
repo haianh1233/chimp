@@ -25,9 +25,9 @@ object Main extends ZIOAppDefault:
   val adderServerTool = adderTool.serverLogic[[X] =>> RIO[Any, X]]: (input, _) =>
     ZIO.succeed(Right(s"The result is ${input.a + input.b}"))
 
-  val mcpServerEndpoint = mcpEndpoint(List(adderServerTool), List("mcp"))
+  val mcpServerEndpoints = mcpEndpoint(List(adderServerTool), List("mcp"))
 
-  val routes = ZioHttpInterpreter().toHttp(mcpServerEndpoint)
+  val routes = ZioHttpInterpreter().toHttp(mcpServerEndpoints)
 
   override def run =
     Server.serve(routes).provide(Server.default)

@@ -26,8 +26,8 @@ case class IsFibonacciInput(n: Int) derives Codec, Schema
     .input[IsFibonacciInput]
     .handle(i => Right(isFibonacciWithDescription(i.n)))
 
-  val mcpServerEndpoint = mcpEndpoint(List(isPrimeTool, isFibonacci), List("mcp"))
-  NettySyncServer().port(8080).addEndpoint(mcpServerEndpoint).startAndWait()
+  val mcpServerEndpoints = mcpEndpoint(List(isPrimeTool, isFibonacci), List("mcp"))
+  NettySyncServer().port(8080).addEndpoints(mcpServerEndpoints).startAndWait()
 
 private def smallestDivisor(n: Int): Int =
   if n <= 1 then 1
