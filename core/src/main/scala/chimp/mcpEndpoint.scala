@@ -46,10 +46,7 @@ def mcpEndpoint[F[_]](
       given MonadError[F] = me
       mcpHandler
         .handleJsonRpc(json, headers)
-        .map { (responseJson, sessionId) =>
-          // Check if this is an initialized notification
-          val isInitializedNotification = json.hcursor.downField("method").as[String].contains("notifications/initialized")
-          val statusCode = if isInitializedNotification then sttp.model.StatusCode.Accepted else sttp.model.StatusCode.Ok
+        .map { (responseJson, sessionId, statusCode) =>
           Right((sessionId, statusCode, responseJson.deepDropNullValues))
         }
     }
